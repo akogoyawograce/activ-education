@@ -29,7 +29,8 @@ flutter pub get && flutter run && flutter test
 ```
 - `Dio` HTTP, `flutter_secure_storage` for JWT, `flutter_dotenv` for `.env`
 - `API_BASE_URL=http://4.233.145.112:8080` — **no `/api/v1` suffix** (backoffice has it)
-- 401 interceptor at `base_service.dart:34-40`: clears only `auth_token`, leaves `user_tracking_id` and `user_role` — stale state after 401
+- 401 interceptor at `base_service.dart:34-40`: `_refreshWithLock()` (Completer) + `storage.deleteAll()` si refresh échoue
+- Splash screen (`splash_screen.dart:86`): décode le JWT et vérifie `exp` avant navigation — si expiré, `deleteAll()` + redirection onboarding
 
 ### Backoffice (workdir: activ-education/backoffice/)
 ```
@@ -77,6 +78,7 @@ Deployed DB is empty. Run in order with JWT (admin@activeducation.tg / admin123!
 ### Backoffice
 - 3 role levels in router: `CONSEILLER`, `ADMIN`, `SUPER_ADMIN` via `ProtectedRoute`
 - Login: `POST /auth/login` → access/refresh tokens in localStorage; axios interceptor injects `Bearer`
+- 401 interceptor (`client.ts`): refresh token automatique + file d'attente (isRefreshing) + redirection `/login` si échec
 - Admin pages partially built (some use mock data / stubs)
 
 ## Critical gaps
@@ -85,31 +87,41 @@ Deployed DB is empty. Run in order with JWT (admin@activeducation.tg / admin123!
 3. **Backoffice admin pages**: quiz editor, FAQ moderation, stats, roles, agenda are stubs
 4. **Deployed DB empty** — seed scripts required
 5. **`GET /api/v1/eleves/{id}/resultats-diagnostic`** — Flutter calls without pagination, backend returns `Page<>`
-6. **Flutter 401 interceptor** doesn't clear `user_tracking_id` / `user_role` — stale state persists
-7. **`GEMINI_API_KEY` committed** to repo
-8. **No Redis in docker-compose** — rate limiting / token blacklist broken in Docker
+6. **`GEMINI_API_KEY` committed** to repo
+7. **No Redis in docker-compose** — rate limiting / token blacklist broken in Docker
+8. **Backend fixes non déployés** — EntityGraph, @PreAuthorize, by-email compilés mais pas sur le serveur (pas d'accès SSH)
 
-## Last session checkpoint (27 May 2026)
+## Last session checkpoint (27 May 2026 — suite)
 
 ### What was done
-- **Migration frontend — champs enrichis établissements** (6 tasks, all completed):
-  1. Backend : ajout `contenu` à `FicheResponse.java` + 4 mappers (Etablissement, Filiere, Metier, Serie)
-  2. Flutter model : `FicheEtablissementResponse` → ajout `offreFormation`, `filieresProposees` ; suppr `region` ; nouvelle classe `FicheLien`
-  3. Flutter detail screen : tags `niveau`/`typeEtablissement`, section accordéon `Offre de formation` + `Filières proposées`
-  4. Flutter card Explorer : `resume` affiché dans `_FicheCard`
-  5. Backoffice detail modal : `filieresProposees` (pills), `documentUrls`, `nbConsultations`, `contenu` affichés
-  6. Backoffice forms : fix `contenu: ''` → `item.contenu ?? ''` ; suppression `region` ; ajout textareas `contenu` + `offreFormation` dans create/edit
+#### Session 1 — Migration frontend champs enrichis établissements
+- Backend : ajout `contenu` à `FicheResponse.java` + 4 mappers (Etablissement, Filiere, Metier, Serie)
+- Flutter model : `FicheEtablissementResponse` → ajout `offreFormation`, `filieresProposees` ; suppr `region` ; nouvelle classe `FicheLien`
+- Flutter detail screen : tags `niveau`/`typeEtablissement`, section accordéon `Offre de formation` + `Filières proposées`
+- Flutter card Explorer : `resume` affiché dans `_FicheCard`
+- Backoffice detail modal : `filieresProposees` (pills), `documentUrls`, `nbConsultations`, `contenu` affichés
+- Backoffice forms : fix `contenu: ''` → `item.contenu ?? ''` ; suppression `region` ; ajout textareas `contenu` + `offreFormation` dans create/edit
 
-- Before that: bug 401 diagnostiqué (body incomplet → `@Valid` fail → redirection `/error` → boucle → 401 vide), liaison filières 100% (373/373), seed universités (117), seed bibliothèque/quiz/images, prompt consolidé `seed/prompt_enrichi_etablissements_togo.md` (28 fiches complètes + 47 bloc D)
+#### Session 2 — Auth fixes (token expiré, 401 silencieux)
+1. **Backoffice — Intercepteur 401 (`client.ts`)** :
+   - Refresh token automatique sur 401 avec file d'attente (isRefreshing)
+   - Si refresh OK → retry la requête originale
+   - Si refresh échoue → vidage localStorage + redirection `/login`
+   - Exclusion des endpoints `/auth/login` et `/auth/refresh` (pas de boucle)
+2. **Backoffice — `authStore.ts`** : sauvegarde du token dans localStorage **avant** les appels `getMe()` et `getAdmin()`
+3. **Flutter — `splash_screen.dart`** : validation expiration JWT (décodage payload, vérification `exp`) — si expiré → `deleteAll()` + onboarding
 
-### What remains (low priority)
-1. **Envoyer prompt consolidé à Claude** pour enrichir les 47 items du Bloc D (items 29–75, `seed/prompt_enrichi_etablissements_togo.md`) — descriptions, contacts, emails, téléphones
+### What remains
+1. **Envoyer prompt consolidé à Claude** pour enrichir les 47 items du Bloc D (`seed/prompt_enrichi_etablissements_togo.md`)
 2. **Générer script d'intégration** (Python GET→PUT body complet) une fois les données reçues
+3. **Déployer fixes backend** (EntityGraph + PreAuthorize + by-email) quand accès SSH disponible
+4. **Lenteur app backoffice** — à investiguer (trop d'appels API au démarrage ?)
 
 ### Key context for next session
 - API : `http://4.233.145.112:8080`, JWT `admin@activeducation.tg / admin123!`
-- **Bug 401** : toujours envoyer body **complet** (tous champs requis : titre, resume, contenu, estPublie, adresse, ville, typeEtablissement, estPublic) dans PUT/POST — éviter `@Valid` → `/error` → 401
+- **Bug 401** : toujours envoyer body **complet** (tous champs requis) dans PUT/POST — éviter `@Valid` → `/error` → 401
 - Scripts Python template : GET fluent + PUT avec body complet
 - Prompt consolidé : `seed/prompt_enrichi_etablissements_togo.md`
-- Logos écoles : `backoffice/public/images/universites/` (33 fichiers, ~1.5 MB, 20 écoles avec logo HD)
-- Script fetch logos v2 : `seed/fetch_logos_v2.py` (stdlib only, SSL bypass, scrape HTML)
+- Logos écoles : `backoffice/public/images/universites/` (33 fichiers, ~1.5 MB)
+- **Backoffice lenteur** : vérifier TanStack Query cache, réduire appels API au montage
+- Token JWT : 24h d'expiration (déploiement). Le fix 401 interceptor redirige vers `/login` automatiquement
