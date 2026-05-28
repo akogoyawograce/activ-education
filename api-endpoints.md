@@ -4,7 +4,7 @@
 **Swagger UI :** `http://localhost:8080/swagger-ui.html`  
 **OpenAPI JSON :** `http://localhost:8080/api-docs`
 
-> **⚠️ Sécurité :** Aucune. Pas de JWT, pas d'authentification. Tous les endpoints sont publics.
+> **⚠️ Sécurité :** JWT obligatoire sur tous les endpoints sauf `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/eleves` (POST inscription), `/api/v1/parents` (POST inscription), bibliothèque (GET public), `/actuator/health`, Swagger. Le filtre JWT et `@PreAuthorize` assurent le contrôle d'accès par rôle.
 
 ---
 
