@@ -89,7 +89,8 @@ Deployed DB is empty. Run in order with JWT (admin@activeducation.tg / admin123!
 5. **`GET /api/v1/eleves/{id}/resultats-diagnostic`** — Flutter calls without pagination, backend returns `Page<>`
 6. **`GEMINI_API_KEY` committed** to repo
 7. **No Redis in docker-compose** — rate limiting / token blacklist broken in Docker
-8. **Backend fixes non déployés** — EntityGraph, @PreAuthorize, by-email compilés mais pas sur le serveur (pas d'accès SSH)
+8. **Serveur déployé down** (28 Mai ~12:45) — app :8080, MinIO :9000, DB :5433 injoignables
+9. **Bug fixé localement :** `ParentRequest.java` et `ConseillerRequest.java` avaient `@NotBlank` sur `motDePasse` → rendu obligatoire même en update → validation `@Valid` → `/error` → 401. Fix : supprimé les annotations `@NotBlank`/`@Size(min=8)` sur le champ `motDePasse`.
 
 ## Last session checkpoint (27 May 2026 — suite)
 
@@ -111,17 +112,33 @@ Deployed DB is empty. Run in order with JWT (admin@activeducation.tg / admin123!
 2. **Backoffice — `authStore.ts`** : sauvegarde du token dans localStorage **avant** les appels `getMe()` et `getAdmin()`
 3. **Flutter — `splash_screen.dart`** : validation expiration JWT (décodage payload, vérification `exp`) — si expiré → `deleteAll()` + onboarding
 
+#### Session 3 (28 May) — Intégration endpoints manquants + fix boucle 401 Flutter
+1. **Backoffice — ParentsPage** : CRUD complet (create/edit/delete parent, link/unlink enfant)
+2. **Backoffice — SeuilsPage** : create/delete seuil, filter by filière
+3. **Backoffice — FAQModerationPage** : create/delete FAQ
+4. **Backoffice — ElevesPage** : create/edit/delete élève + metierSouhaite dans detail modal
+5. **Backoffice — NotificationsPage** : badge non lues + send notification modal
+6. **Backoffice — ConseillerDashboard** : compteur conseillers disponibles
+7. **Backoffice — MessagesPage** : badge non lus + delete message
+8. **Flutter — 7 services** : ajout `logoutAll`, `supprimerResultat`, `getConseillersDisponibles`, `modifierRDV`, `getRDV` (4 variants), `getNote/getNotesElevePagine`, `getQuestion/getReponse`, `getNotification/getNotificationsPagine/envoyerNotification`
+9. **Backend — MoteurDiagnostic supprimé** : 3 fichiers (Controller + Service + Impl), build OK
+10. **Flutter — Fix boucle 401 infinie** (`base_service.dart:146-150`) : si le retry après refresh renvoie encore 4xx, `handler.next(error)` au lieu de `handler.resolve(retryResponse)` — évite la boucle refresh→retry→401→refresh...
+11. **0 endpoint mort** : tous les 133 endpoints déployés sont utilisés par au moins un client
+
 ### What remains
 1. **Envoyer prompt consolidé à Claude** pour enrichir les 47 items du Bloc D (`seed/prompt_enrichi_etablissements_togo.md`)
 2. **Générer script d'intégration** (Python GET→PUT body complet) une fois les données reçues
 3. **Déployer fixes backend** (EntityGraph + PreAuthorize + by-email) quand accès SSH disponible
 4. **Lenteur app backoffice** — à investiguer (trop d'appels API au démarrage ?)
+5. **Remplir seed data** pour les nouveaux champs quiz (domaine/difficulte/tags/typeQuestion/niveauCible) sur les questions existantes
 
 ### Key context for next session
 - API : `http://4.233.145.112:8080`, JWT `admin@activeducation.tg / admin123!`
-- **Bug 401** : toujours envoyer body **complet** (tous champs requis) dans PUT/POST — éviter `@Valid` → `/error` → 401
+- **Bug 401 Flutter** : le refresh token réussit (200) mais le retry échoue encore 401 — le fix `base_service.dart:146-150` brise la boucle mais les GET/PUT échouent encore. Cause racine probable : body incomplet dans PUT → `@Valid` → `/error` → 401 pour POST/PUT ; `@PreAuthorize` qui échoue pour GET. Fix définitif nécessite déploiement du nouveau JAR backend.
 - Scripts Python template : GET fluent + PUT avec body complet
 - Prompt consolidé : `seed/prompt_enrichi_etablissements_togo.md`
 - Logos écoles : `backoffice/public/images/universites/` (33 fichiers, ~1.5 MB)
 - **Backoffice lenteur** : vérifier TanStack Query cache, réduire appels API au montage
-- Token JWT : 24h d'expiration (déploiement). Le fix 401 interceptor redirige vers `/login` automatiquement
+- Token JWT : 24h d'expiration (déploiement)
+- `dart analyze lib/` : 0 erreur, 2 infos préexistantes
+- `npm run build` backoffice : OK
